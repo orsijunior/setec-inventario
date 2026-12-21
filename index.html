@@ -5781,4 +5781,281 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
           reportBackgroundColor();
         })();
       </script>
-    </body></html>
+    <!-- ========================================================= -->
+<!-- PATCH SIGR-TI: KM IDA/VOLTA + WHATSAPP + PRIVACIDADE     -->
+<!-- ========================================================= -->
+<script>
+(function() {
+  function calcularKmIdaVolta(lat1, lng1, lat2, lng2) {
+    if (!lat1 || !lng1 || !lat2 || !lng2) return 0;
+    const R = 6371;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLng = (lng2 - lng1) * Math.PI / 180;
+    const sLat = Math.sin(dLat / 2);
+    const sLng = Math.sin(dLng / 2);
+    const a = sLat * sLat +
+              Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+              sLng * sLng;
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    const kmReta = R * c;
+    const fatorEstrada = 1.3;
+    return kmReta * fatorEstrada * 2; // ida e volta
+  }
+  window.calcularKmIdaVolta = calcularKmIdaVolta;
+
+  function formatarKm(km) {
+    return km.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' km';
+  }
+
+  function transporteTexto(tech) {
+    return tech && tech.meioTransporte === 'app_pe' ? '🚶 A pé / app' : '🚗 Veículo próprio';
+  }
+
+  function obterTecnicoAtual() {
+    const sel = document.getElementById('mobileTechSelect');
+    if (sel && sel.value && typeof tecnicos !== 'undefined') {
+      const t = tecnicos.find(x => x.id === sel.value);
+      if (t) return t;
+    }
+    if (typeof activeTab !== 'undefined' && activeTab && activeTab !== 'RESUMO' && activeTab !== 'TODAS' && typeof tecnicos !== 'undefined') {
+      const t = tecnicos.find(x => x.id === activeTab);
+      if (t) return t;
+    }
+    if (typeof tecnicos !== 'undefined' && tecnicos.length > 0) {
+      return tecnicos[0];
+    }
+    return null;
+  }
+
+  window.copiarRotaWhatsApp = function(techId) {
+    if (typeof tecnicos === 'undefined') return;
+    let tech = null;
+    if (techId) {
+      tech = tecnicos.find(t => t.id === techId);
+    } else {
+      tech = obterTecnicoAtual();
+    }
+    if (!tech) {
+      if (typeof mostrarToast === 'function') mostrarToast('Selecione um técnico primeiro.', 'error');
+      return;
+    }
+    const resumo = typeof calcularResumoTecnico === 'function' ? calcularResumoTecnico(tech) : null;
+    if (!resumo || !resumo.paradas || resumo.paradas.length === 0) {
+      if (typeof mostrarToast === 'function') mostrarToast('Nenhuma escola atribuída a este técnico.', 'error');
+      return;
+    }
+    const gestor = typeof isGestor === 'function' ? isGestor() : false;
+    const hoje = new Date().toLocaleDateString('pt-BR');
+    let texto = '*🗺️ ROTA DO TÉCNICO*\n';
+    texto += '👤 ' + tech.nome + '\n';
+    texto += '📅 ' + hoje + '\n';
+    if (gestor) texto += '🚗 Transporte: ' + transporteTexto(tech) + '\n';
+    texto += '\n';
+
+    let totalKm = 0;
+    let totalMin = 0;
+
+    resumo.paradas.forEach((item, idx) => {
+      const esc = item.escola || item;
+      const dur = esc.duracaoMin || 100;
+      texto += '*' + (idx + 1) + '. ' + esc.nome + '*\n';
+      texto += '📍 ' + (esc.endereco || '') + ' - ' + (esc.municipio || '') + '\n';
+      texto += '⏱️ ' + dur + ' min\n';
+      if (gestor) {
+        const km = calcularKmIdaVolta(tech.lat, tech.lng, esc.lat, esc.lng);
+        totalKm += km;
+        texto += '🚗 ' + formatarKm(km) + ' (ida e volta)\n';
+      }
+      totalMin += dur;
+      texto += '\n';
+    });
+
+    texto += '📊 Total: ' + resumo.paradas.length + ' escola(s) | ' + totalMin + ' min\n';
+    if (gestor) {
+      texto += '🚗 Total km (ida e volta): ' + formatarKm(totalKm) + '\n';
+    }
+
+    const copiarFallback = (txt) => {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        if (typeof mostrarToast === 'function') mostrarToast('Rota copiada! Cole no WhatsApp (Ctrl+V).', 'success');
+      } catch(e) {
+        if (typeof mostrarToast === 'function') mostrarToast('Erro ao copiar.', 'error');
+      }
+      document.body.removeChild(ta);
+    };
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(texto)
+        .then(() => {
+          if (typeof mostrarToast === 'function') mostrarToast('Rota copiada! Cole no WhatsApp (Ctrl+V).', 'success');
+        })
+        .catch(() => copiarFallback(texto));
+    } else {
+      copiarFallback(texto);
+    }
+  };
+
+  window.renderizarAppCampo = function() {
+    const sel = document.getElementById('mobileTechSelect');
+    const techId = sel ? sel.value : null;
+    const tech = (typeof tecnicos !== 'undefined') ? tecnicos.find(t => t.id === techId) : null;
+    const body = document.getElementById('mobileAppBody');
+    if (!tech || !body) return;
+
+    const resumo = typeof calcularResumoTecnico === 'function' ? calcularResumoTecnico(tech) : null;
+    const gestor = typeof isGestor === 'function' ? isGestor() : false;
+    if (!resumo || !resumo.paradas || resumo.paradas.length === 0) {
+      body.innerHTML = '<div class="text-center py-10 text-xs text-slate-500">Nenhuma escola atribuída a este técnico.</div>';
+      return;
+    }
+
+    let html = `
+      <div class="bg-white rounded-2xl p-3 border border-slate-200 flex items-center justify-between text-xs">
+        <div>
+          <span class="text-slate-500 block text-[11px]">Progresso até 31/Jan</span>
+          <strong class="text-slate-900">${resumo.concluidasCount || 0} de ${resumo.totalEscolas || resumo.paradas.length} escolas</strong>
+        </div>
+        <div class="text-right">
+          <span class="text-slate-500 block text-[11px]">Ordem / Dias</span>
+          <strong class="text-emerald-700">Livre em campo</strong>
+        </div>
+      </div>
+      <button onclick="copiarRotaWhatsApp('${tech.id}')" class="w-full py-2.5 rounded-xl text-xs font-bold text-white cursor-pointer bg-emerald-600 hover:bg-emerald-700 flex items-center justify-center gap-2">
+        <i class="fa-brands fa-whatsapp"></i> Copiar rota para WhatsApp
+      </button>
+    `;
+
+    resumo.paradas.forEach(item => {
+      const esc = item.escola || item;
+      const ok = esc.status === 'Concluída';
+      const gmaps = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${esc.nome}, ${esc.endereco || ''}, ${esc.municipio || ''}, SP`)}`;
+      const km = calcularKmIdaVolta(tech.lat, tech.lng, esc.lat, esc.lng);
+      const kmTexto = formatarKm(km);
+      const transp = transporteTexto(tech);
+
+      html += `
+        <div class="bg-white rounded-2xl p-3 border ${ok ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200'} space-y-2">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded ${ok ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}">
+                Sugestão #${esc.ordem || ''} • ${esc.municipio || ''} • ${esc.status || ''}
+              </span>
+              <h4 class="text-xs font-bold text-slate-900 mt-1">${esc.nome}</h4>
+              <p class="text-[11px] text-slate-500">${esc.endereco || ''}</p>
+              ${gestor ? `<p class="text-[11px] text-emerald-700 font-semibold mt-1.5">🚗 ${kmTexto} (ida e volta) • ${transp}</p>` : ''}
+            </div>
+            <a href="${gmaps}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1.5 rounded-xl bg-slate-900 text-white text-[11px] font-semibold shrink-0">GPS ↗</a>
+          </div>
+          ${gestor ? `<button onclick="alternarConclusaoAppCampo(${esc.id})" class="w-full py-2 rounded-xl text-xs font-bold text-white cursor-pointer ${ok ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'}">
+            ${ok ? '✓ Inventário Concluído (Reabrir)' : 'Marcar Inventário como Concluído'}
+          </button>` : ''}
+        </div>
+      `;
+    });
+
+    body.innerHTML = html;
+  };
+
+  function ajustarSidebar() {
+    const gestor = typeof isGestor === 'function' ? isGestor() : false;
+    const elements = document.querySelectorAll('span, p, div, small, li');
+    elements.forEach(el => {
+      if (el.children.length > 0) return;
+      const txt = (el.textContent || '').trim();
+      if (!txt) return;
+
+      const isKmPartida = /km\s+da\s+partida/i.test(txt) || /~\s*\d+[.,]?\d*\s*km/i.test(txt);
+      const isTransporte = /A pé\s*\/\s*Aplicativo|A pé\s*\/\s*app|Veículo próprio|Carro próprio/i.test(txt);
+
+      if (!isKmPartida && !isTransporte) return;
+
+      if (el.dataset.sigrOrig === undefined) {
+        el.dataset.sigrOrig = txt;
+      }
+
+      if (!gestor) {
+        el.style.display = 'none';
+        return;
+      }
+
+      el.style.display = '';
+      if (isTransporte) {
+        el.textContent = el.dataset.sigrOrig;
+        return;
+      }
+
+      if (isKmPartida) {
+        let container = el;
+        let esc = null;
+        for (let i = 0; i < 6 && container; i++) {
+          const ct = container.textContent || '';
+          if (typeof escolas !== 'undefined') {
+            esc = escolas.find(e => ct.includes(e.nome));
+            if (esc) break;
+          }
+          container = container.parentElement;
+        }
+        let tech = obterTecnicoAtual();
+        if (typeof tecnicos !== 'undefined' && container) {
+          const ct = container.textContent || '';
+          const tFound = tecnicos.find(t => ct.includes(t.nome));
+          if (tFound) tech = tFound;
+        }
+        if (esc && tech) {
+          const km = calcularKmIdaVolta(tech.lat, tech.lng, esc.lat, esc.lng);
+          el.textContent = '🚗 ' + formatarKm(km) + ' (ida e volta)';
+          el.style.color = '#047857';
+          el.style.fontWeight = '600';
+        } else {
+          el.textContent = el.dataset.sigrOrig;
+        }
+      }
+    });
+  }
+
+  function adicionarBotaoWhatsApp() {
+    if (document.getElementById('btnWhatsAppRota')) return;
+    const btn = document.createElement('button');
+    btn.id = 'btnWhatsAppRota';
+    btn.innerHTML = '<i class="fa-brands fa-whatsapp"></i> Copiar Rota WhatsApp';
+    btn.className = 'fixed bottom-5 right-5 z-[60] px-4 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-2xl cursor-pointer flex items-center gap-2 transition';
+    btn.onclick = () => window.copiarRotaWhatsApp();
+    document.body.appendChild(btn);
+  }
+
+  function iniciarPatch() {
+    if (typeof desbloquearComSenhaInicial === 'function') {
+      window.desbloquearComSenhaInicial = desbloquearComSenhaInicial;
+    }
+    adicionarBotaoWhatsApp();
+    ajustarSidebar();
+    setTimeout(ajustarSidebar, 500);
+    setTimeout(ajustarSidebar, 1500);
+    if (typeof MutationObserver !== 'undefined') {
+      let timeout = null;
+      const obs = new MutationObserver(() => {
+        if (timeout) clearTimeout(timeout);
+        timeout = setTimeout(() => {
+          adicionarBotaoWhatsApp();
+          ajustarSidebar();
+        }, 150);
+      });
+      obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', iniciarPatch);
+  } else {
+    iniciarPatch();
+  }
+})();
+</script>
+</body></html>
