@@ -6213,4 +6213,162 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
   });
 })();
 </script>
+<!-- ========================================================= -->
+<!-- PATCH SIGR-TI: BOTÃO WHATSAPP SÓ LOGADO + TOTAL KM       -->
+<!-- ========================================================= -->
+<script>
+(function() {
+  if (window.__sigrPatch3Applied) return;
+  window.__sigrPatch3Applied = true;
+
+  function estaLogado() {
+    var lock = document.getElementById('lockScreenOverlay');
+    if (lock) return lock.classList.contains('hidden');
+    if (typeof isUnlocked !== 'undefined') return !!isUnlocked;
+    return true;
+  }
+
+  function atualizarBotaoWhatsApp() {
+    var btn = document.getElementById('btnWhatsAppRota');
+    if (!btn) return;
+    btn.style.display = estaLogado() ? '' : 'none';
+  }
+
+  // Proteção extra: bloqueia a cópia se a tela estiver bloqueada
+  var origCopiar = window.copiarRotaWhatsApp;
+  if (typeof origCopiar === 'function' && !origCopiar._sigrLockPatched) {
+    window.copiarRotaWhatsApp = function(techId) {
+      if (!estaLogado()) {
+        if (typeof mostrarToast === 'function') {
+          mostrarToast('Desbloqueie o site para copiar a rota.', 'error');
+        }
+        return;
+      }
+      return origCopiar.apply(this, arguments);
+    };
+    window.copiarRotaWhatsApp._sigrLockPatched = true;
+  }
+
+  function formatarKm(km) {
+    return km.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' km';
+  }
+
+  function totalKmDoTecnico(tech) {
+    if (!tech || typeof escolas === 'undefined' || !Array.isArray(escolas)) return 0;
+    var total = 0;
+    escolas.forEach(function(e) {
+      if (e && e.tecnicoId === tech.id && e.lat != null && e.lng != null) {
+        var km = 0;
+        if (typeof window.calcularKmIdaVolta === 'function') {
+          km = window.calcularKmIdaVolta(tech.lat, tech.lng, e.lat, e.lng);
+        }
+        total += km;
+      }
+    });
+    return total;
+  }
+
+  function encontrarTecnicoNoContainer(el) {
+    if (typeof tecnicos === 'undefined' || !Array.isArray(tecnicos)) return null;
+    var container = el;
+    for (var i = 0; i < 8 && container; i++) {
+      var texto = container.textContent || '';
+      for (var j = 0; j < tecnicos.length; j++) {
+        var t = tecnicos[j];
+        if (t && t.nome && texto.indexOf(t.nome) !== -1) return t;
+      }
+      container = container.parentElement;
+    }
+    return null;
+  }
+
+  function atualizarTextoElemento(el, texto) {
+    for (var i = 0; i < el.childNodes.length; i++) {
+      if (el.childNodes[i].nodeType === 3) {
+        el.childNodes[i].nodeValue = texto;
+        return;
+      }
+    }
+    if (typeof document.createTreeWalker === 'function') {
+      var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+      var node = walker.nextNode();
+      if (node) { node.nodeValue = texto; return; }
+    }
+    el.appendChild(document.createTextNode(texto));
+  }
+
+  function processarRaioMedio() {
+    if (typeof document.createTreeWalker !== 'function') return;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+    var encontrados = [];
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue && /Raio\s+m[eé]d/i.test(node.nodeValue)) {
+        encontrados.push(node);
+      }
+    }
+    encontrados.forEach(function(textNode) {
+      var el = textNode.parentElement;
+      if (!el) return;
+      var tech = encontrarTecnicoNoContainer(el);
+      if (!tech) return;
+      var total = totalKmDoTecnico(tech);
+      textNode.nodeValue = '🚗 Total: ' + formatarKm(total) + ' (ida e volta)';
+      el.dataset.sigrTotalKm = '1';
+      el.dataset.sigrTechId = tech.id;
+      el.style.color = '#047857';
+      el.style.fontWeight = '600';
+    });
+  }
+
+  function atualizarVisibilidadeTotalKm() {
+    var gestor = (typeof isGestor === 'function') ? isGestor() : false;
+    var els = document.querySelectorAll('[data-sigr-total-km="1"]');
+    els.forEach(function(el) {
+      if (gestor) {
+        el.style.display = '';
+        var techId = el.dataset.sigrTechId;
+        var tech = (typeof tecnicos !== 'undefined') ? tecnicos.find(function(t) { return t.id === techId; }) : null;
+        if (tech) {
+          var total = totalKmDoTecnico(tech);
+          atualizarTextoElemento(el, '🚗 Total: ' + formatarKm(total) + ' (ida e volta)');
+        }
+      } else {
+        el.style.display = 'none';
+      }
+    });
+  }
+
+  function rodarTudo() {
+    atualizarBotaoWhatsApp();
+    processarRaioMedio();
+    atualizarVisibilidadeTotalKm();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', rodarTudo);
+  } else {
+    rodarTudo();
+  }
+
+  if (typeof MutationObserver !== 'undefined') {
+    var timeout = null;
+    var obs = new MutationObserver(function() {
+      if (timeout) clearTimeout(timeout);
+      timeout = setTimeout(rodarTudo, 150);
+    });
+    obs.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['class', 'style']
+    });
+  }
+
+  setInterval(rodarTudo, 800);
+  setTimeout(rodarTudo, 500);
+  setTimeout(rodarTudo, 1500);
+})();
+</script>
 </body></html>
