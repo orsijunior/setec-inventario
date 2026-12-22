@@ -5860,7 +5860,6 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       const dur = esc.duracaoMin || 100;
       texto += '*' + (idx + 1) + '. ' + esc.nome + '*\n';
       texto += '📍 ' + (esc.endereco || '') + ' - ' + (esc.municipio || '') + '\n';
-      texto += '⏱️ ' + dur + ' min\n';
       if (gestor) {
         const km = calcularKmIdaVolta(tech.lat, tech.lng, esc.lat, esc.lng);
         totalKm += km;
@@ -5870,7 +5869,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       texto += '\n';
     });
 
-    texto += '📊 Total: ' + resumo.paradas.length + ' escola(s) | ' + totalMin + ' min\n';
+    texto += '📊 Total: ' + resumo.paradas.length + ' escola(s)\n';
     if (gestor) {
       texto += '🚗 Total km (ida e volta): ' + formatarKm(totalKm) + '\n';
     }
@@ -6479,7 +6478,6 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
 
       texto += '*' + count + '. ' + esc.nome + '*\n';
       texto += '📍 ' + (esc.endereco || '') + (esc.municipio ? ' - ' + esc.municipio : '') + '\n';
-      texto += '⏱️ ' + dur + ' min\n';
 
       if (gestor && tech.lat != null && tech.lng != null && esc.lat != null && esc.lng != null) {
         var km = 0;
@@ -6494,7 +6492,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
       texto += '\n';
     });
 
-    texto += '📊 Total: ' + count + ' escola(s) | ' + totalMin + ' min\n';
+    texto += '📊 Total: ' + count + ' escola(s)\n';
     if (gestor) texto += '🚗 Total km (ida e volta): ' + formatarKm(totalKm) + '\n';
 
     return { texto: texto, totalKm: totalKm, totalMin: totalMin, count: count };
@@ -6522,7 +6520,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     texto += '📅 ' + hoje + '\n\n';
     texto += blocos.join('\n----------------------------------------\n\n');
     texto += '\n========================================\n';
-    texto += '📊 TOTAL GERAL: ' + totalEsc + ' escola(s) | ' + totalMin + ' min\n';
+    texto += '📊 TOTAL GERAL: ' + totalEsc + ' escola(s)\n';
     if (gestor) texto += '🚗 Total geral km (ida e volta): ' + formatarKm(totalKm) + '\n';
 
     return texto;
