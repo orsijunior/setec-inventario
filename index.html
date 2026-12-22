@@ -6651,4 +6651,769 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
   setTimeout(rodar, 1500);
 })();
 </script>
+<!-- ========================================================= -->
+<!-- PATCH SIGR-TI: PAINEL OPERACIONAL + DATAS + EQUIPAMENTOS  -->
+<!-- ========================================================= -->
+<script>
+(function() {
+  if (window.__sigrPainelApplied) return;
+  window.__sigrPainelApplied = true;
+
+  var LS_EQUIP_MUN = 'sigr_equip_mun_v1';
+
+  function hojeISO() {
+    var d = new Date();
+    var m = String(d.getMonth() + 1).padStart(2, '0');
+    var dia = String(d.getDate()).padStart(2, '0');
+    return d.getFullYear() + '-' + m + '-' + dia;
+  }
+
+  function fmtBR(iso) {
+    if (!iso) return '';
+    var p = String(iso).split('-');
+    if (p.length !== 3) return iso;
+    return p[2] + '/' + p[1] + '/' + p[0];
+  }
+
+  function estaLogado() {
+    var lock = document.getElementById('lockScreenOverlay');
+    if (lock) return lock.classList.contains('hidden');
+    if (typeof isUnlocked !== 'undefined') return !!isUnlocked;
+    return true;
+  }
+
+  function getEscolas() {
+    return (typeof escolas !== 'undefined' && Array.isArray(escolas)) ? escolas : [];
+  }
+
+  function getMunicipios() {
+    var set = {};
+    getEscolas().forEach(function(e) {
+      if (e && e.municipio) set[e.municipio] = true;
+    });
+    var arr = Object.keys(set).sort();
+    if (!arr.length) arr = ['Sumaré', 'Hortolândia', 'Paulínia'];
+    return arr;
+  }
+
+  function getEquipMunSalvos() {
+    try {
+      var raw = localStorage.getItem(LS_EQUIP_MUN);
+      if (raw) return JSON.parse(raw);
+    } catch (e) {}
+    return {
+      'Sumaré': { previstos: 7320, inventariados: 7320 },
+      'Hortolândia': { previstos: 5964, inventariados: 5409 },
+      'Paulínia': { previstos: 1981, inventariados: 1981 }
+    };
+  }
+
+  function salvarEquipMun(obj) {
+    try { localStorage.setItem(LS_EQUIP_MUN, JSON.stringify(obj)); } catch (e) {}
+  }
+
+  function normalizarDadosEscolas() {
+    getEscolas().forEach(function(e) {
+      if (!e) return;
+      if (e.dataInicio === undefined) e.dataInicio = '';
+      if (e.dataConclusao === undefined) e.dataConclusao = '';
+      if (e.equipPrevistos === undefined) e.equipPrevistos = 0;
+      if (e.equipInventariados === undefined) e.equipInventariados = 0;
+      // Se já estava Concluída e não tem data, não inventa data (fica vazio para o gestor preencher)
+    });
+  }
+
+  // 1) Gravar data automaticamente ao concluir/reabrir
+  function patchAlternarConcluir() {
+    if (typeof window.alternarConcluirVisita === 'function' && !window.alternarConcluirVisita._sigrDataPatched) {
+      var orig = window.alternarConcluirVisita;
+      window.alternarConcluirVisita = function(escolaId) {
+        var esc = getEscolas().find(function(e) { return String(e.id) === String(escolaId); });
+        var antes = esc ? esc.status : null;
+        var res = orig.apply(this, arguments);
+        if (esc) {
+          if (esc.status === 'Concluída' && antes !== 'Concluída') {
+            if (!esc.dataConclusao) esc.dataConclusao = hojeISO();
+          } else if (esc.status !== 'Concluída' && antes === 'Concluída') {
+            esc.dataConclusao = '';
+          }
+          if (typeof salvarEstadoLocal === 'function') salvarEstadoLocal();
+          if (typeof atualizarTudo === 'function') atualizarTudo();
+        }
+        return res;
+      };
+      window.alternarConcluirVisita._sigrDataPatched = true;
+    }
+  }
+
+  // 2) Filtros de período
+  function estadoPeriodo() {
+    var ini = document.getElementById('dashDataInicio') ? document.getElementById('dashDataInicio').value : '';
+    var fim = document.getElementById('dashDataFim') ? document.getElementById('dashDataFim').value : '';
+    return { ini: ini || '', fim: fim || '' };
+  }
+
+  function aplicarAtalhoPeriodo(tipo) {
+    var iniEl = document.getElementById('dashDataInicio');
+    var fimEl = document.getElementById('dashDataFim');
+    if (!iniEl || !fimEl) return;
+    var hoje = new Date();
+    if (tipo === 'todo') {
+      iniEl.value = '';
+      fimEl.value = '';
+    } else if (tipo === 'mes') {
+      var y = hoje.getFullYear(), m = String(hoje.getMonth() + 1).padStart(2, '0');
+      iniEl.value = y + '-' + m + '-01';
+      fimEl.value = hojeISO();
+    } else if (tipo === '7d') {
+      var d7 = new Date(hoje.getTime() - 6 * 86400000);
+      iniEl.value = d7.toISOString().slice(0, 10);
+      fimEl.value = hojeISO();
+    }
+    renderizarPainel();
+  }
+
+  function calcularPeriodo() {
+    var esc = getEscolas();
+    var p = estadoPeriodo();
+    var total = esc.length;
+
+    function dataDe(e) {
+      return e.dataConclusao || '';
+    }
+
+    var concluidasNoPeriodo = 0;
+    var concluidasAntes = 0;
+    var concluidasAteFim = 0;
+
+    esc.forEach(function(e) {
+      var concluida = e.status === 'Concluída';
+      var d = dataDe(e);
+
+      // Concluídas no período
+      if (concluida) {
+        if (!p.ini && !p.fim) {
+          concluidasNoPeriodo++;
+        } else if (d) {
+          var okIni = !p.ini || d >= p.ini;
+          var okFim = !p.fim || d <= p.fim;
+          if (okIni && okFim) concluidasNoPeriodo++;
+          if (p.ini && d < p.ini) concluidasAntes++;
+        }
+        // Concluídas até a data final
+        if (!p.fim) {
+          concluidasAteFim++;
+        } else if (d && d <= p.fim) {
+          concluidasAteFim++;
+        } else if (!d && !p.ini) {
+          // Sem data, mas no modo "todo período" considera
+          concluidasAteFim++;
+        }
+      }
+    });
+
+    var pendentesInicio = total - concluidasAntes;
+    var avancopct = pendentesInicio > 0 ? (concluidasNoPeriodo / pendentesInicio * 100) : 0;
+    var pendentesNaFinal = Math.max(0, total - concluidasAteFim);
+    var pctConcluidasFinal = total > 0 ? (concluidasAteFim / total * 100) : 0;
+    var pctNoPeriodoTotal = total > 0 ? (concluidasNoPeriodo / total * 100) : 0;
+
+    return {
+      total: total,
+      ini: p.ini,
+      fim: p.fim,
+      concluidasNoPeriodo: concluidasNoPeriodo,
+      concluidasAntes: concluidasAntes,
+      concluidasAteFim: concluidasAteFim,
+      pendentesNaFinal: pendentesNaFinal,
+      avancopct: avancopct,
+      pctConcluidasFinal: pctConcluidasFinal,
+      pctNoPeriodoTotal: pctNoPeriodoTotal
+    };
+  }
+
+  // 3) Cálculo de equipamentos (por município ou por soma de escolas)
+  function calcularEquipamentos() {
+    var esc = getEscolas();
+    var mun = getMunicipios();
+    var salvos = getEquipMunSalvos();
+    var res = {};
+    var totalPrev = 0, totalInv = 0;
+
+    mun.forEach(function(m) {
+      var escolasMun = esc.filter(function(e) { return e.municipio === m; });
+      var somaPrevEsc = 0, somaInvEsc = 0, temPorEscola = false;
+      escolasMun.forEach(function(e) {
+        var p = Number(e.equipPrevistos) || 0;
+        var i = Number(e.equipInventariados) || 0;
+        if (p > 0 || i > 0) temPorEscola = true;
+        somaPrevEsc += p;
+        somaInvEsc += i;
+      });
+
+      var prev, inv;
+      if (temPorEscola && somaPrevEsc > 0) {
+        prev = somaPrevEsc;
+        inv = somaInvEsc;
+      } else if (salvos[m]) {
+        prev = Number(salvos[m].previstos) || 0;
+        inv = Number(salvos[m].inventariados) || 0;
+      } else {
+        prev = 0; inv = 0;
+      }
+
+      res[m] = { escolas: escolasMun.length, previstos: prev, inventariados: inv };
+      totalPrev += prev;
+      totalInv += inv;
+    });
+
+    return { porMun: res, totalPrevistos: totalPrev, totalInventariados: totalInv, listaMun: mun };
+  }
+
+  // 4) Renderização do Painel
+  function renderizarPainel() {
+    if (!window.isGestor || !isGestor()) {
+      return;
+    }
+
+    var r = calcularPeriodo();
+    var eq = calcularEquipamentos();
+    var esc = getEscolas();
+    var concluidasTotal = esc.filter(function(e) { return e.status === 'Concluída'; }).length;
+    var pctGeral = r.total > 0 ? Math.round((concluidasTotal / r.total) * 100) : 0;
+    var pendentesGeral = r.total - concluidasTotal;
+    var statusPend = pendentesGeral > 0 ? 'Pendente' : 'Concluído';
+
+    var setText = function(id, val) {
+      var el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
+
+    // Período KPIs
+    setText('dashConcluidasPeriodo', r.concluidasNoPeriodo);
+    setText('dashPctConcluidasPeriodo', r.pctNoPeriodoTotal.toFixed(1).replace('.', ',') + '% do total de ' + r.total + ' escolas');
+    setText('dashAvancoPct', r.avancopct.toFixed(1).replace('.', ',') + '%');
+    setText('dashAvancoSub', r.concluidasNoPeriodo + ' de ' + (r.total - r.concluidasAntes) + ' pendentes no início do período');
+    setText('dashConcluidasAteFim', r.concluidasAteFim);
+    setText('dashConcluidasAteFimSub', r.concluidasAteFim + ' de ' + r.total + ' escolas');
+    setText('dashPendentesNaFinal', r.pendentesNaFinal);
+    setText('dashPendentesNaFinalSub', (r.total > 0 ? (r.pendentesNaFinal / r.total * 100).toFixed(1).replace('.', ',') : '0') + '% do total de escolas');
+
+    // Barra de distribuição
+    var barra = document.getElementById('dashBarraDistribuicao');
+    if (barra) {
+      var pctOk = r.total > 0 ? (r.concluidasAteFim / r.total * 100) : 0;
+      var pctPend = 100 - pctOk;
+      barra.innerHTML =
+        '<div style="width:' + pctOk.toFixed(2) + '%;background:#16a34a;" class="h-full"></div>' +
+        '<div style="width:' + pctPend.toFixed(2) + '%;background:#f59e0b;" class="h-full"></div>';
+    }
+
+    // Tabela por município (período)
+    var tbodyMun = document.getElementById('dashTbodyMunicipios');
+    if (tbodyMun) {
+      var htmlMun = '';
+      eq.listaMun.forEach(function(m) {
+        var escolasMun = esc.filter(function(e) { return e.municipio === m; });
+        var totalM = escolasMun.length;
+        var conclPeriodoM = 0, conclAteFimM = 0;
+        escolasMun.forEach(function(e) {
+          if (e.status === 'Concluída') {
+            var d = e.dataConclusao || '';
+            if (!r.ini && !r.fim) conclPeriodoM++;
+            else if (d && (!r.ini || d >= r.ini) && (!r.fim || d <= r.fim)) conclPeriodoM++;
+            if (!r.fim || (d && d <= r.fim) || (!d && !r.ini)) conclAteFimM++;
+          }
+        });
+        var pendM = Math.max(0, totalM - conclAteFimM);
+        var pctM = totalM > 0 ? (conclAteFimM / totalM * 100) : 0;
+        htmlMun += '<tr class="border-t border-slate-100">' +
+          '<td class="py-2.5 px-3 font-bold text-slate-900">' + m + '</td>' +
+          '<td class="py-2.5 px-3 text-center">' + totalM + '</td>' +
+          '<td class="py-2.5 px-3 text-center">' + conclPeriodoM + '</td>' +
+          '<td class="py-2.5 px-3 text-center text-emerald-700 font-semibold">' + conclAteFimM + '</td>' +
+          '<td class="py-2.5 px-3 text-center">' + pendM + '</td>' +
+          '<td class="py-2.5 px-3 text-right font-semibold">' + pctM.toFixed(0) + '%</td>' +
+          '</tr>';
+      });
+      htmlMun += '<tr class="border-t-2 border-slate-200 bg-slate-50 font-bold">' +
+        '<td class="py-2.5 px-3">Total da rede</td>' +
+        '<td class="py-2.5 px-3 text-center">' + r.total + '</td>' +
+        '<td class="py-2.5 px-3 text-center">' + r.concluidasNoPeriodo + '</td>' +
+        '<td class="py-2.5 px-3 text-center text-emerald-700">' + r.concluidasAteFim + '</td>' +
+        '<td class="py-2.5 px-3 text-center">' + r.pendentesNaFinal + '</td>' +
+        '<td class="py-2.5 px-3 text-right">' + r.pctConcluidasFinal.toFixed(1).replace('.', ',') + '%</td>' +
+        '</tr>';
+      tbodyMun.innerHTML = htmlMun;
+    }
+
+    // Situação atual
+    setText('dashEscolasMapeadas', r.total);
+    setText('dashEscolasMapeadasSub', eq.listaMun.length + ' municípios');
+    setText('dashEquipPrevistos', eq.totalPrevistos.toLocaleString('pt-BR'));
+    setText('dashVisitasConcluidas', concluidasTotal);
+    setText('dashPendencias', pendentesGeral);
+
+    // Progresso geral (anel)
+    var anel = document.getElementById('dashAnelProgresso');
+    if (anel) {
+      anel.style.background = 'conic-gradient(#2563eb ' + (pctGeral * 3.6) + 'deg, #e2e8f0 0deg)';
+      anel.innerHTML = '<div class="w-[88px] h-[88px] rounded-full bg-white flex flex-col items-center justify-center shadow-inner">' +
+        '<span class="text-2xl font-extrabold text-slate-900">' + pctGeral + '%</span>' +
+        '<span class="text-[10px] text-slate-500">concluído</span></div>';
+    }
+    setText('dashProgInventariados', eq.totalInventariados.toLocaleString('pt-BR'));
+    setText('dashProgRestantes', Math.max(0, eq.totalPrevistos - eq.totalInventariados).toLocaleString('pt-BR'));
+    var badgeProg = document.getElementById('dashBadgeStatus');
+    if (badgeProg) {
+      badgeProg.textContent = statusPend;
+      badgeProg.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold ' +
+        (statusPend === 'Concluído' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800');
+    }
+
+    // Equipamentos por município
+    var equipMunEl = document.getElementById('dashEquipPorMun');
+    if (equipMunEl) {
+      var maxPrev = 1;
+      eq.listaMun.forEach(function(m) { if (eq.porMun[m].previstos > maxPrev) maxPrev = eq.porMun[m].previstos; });
+      var htmlEq = '';
+      eq.listaMun.forEach(function(m) {
+        var o = eq.porMun[m];
+        var pct = o.previstos > 0 ? Math.round((o.inventariados / o.previstos) * 100) : 0;
+        htmlEq += '<div class="space-y-1">' +
+          '<div class="flex items-center justify-between text-xs">' +
+          '<div><strong class="text-slate-900">' + m + '</strong> <span class="text-slate-500">(' + o.escolas + ' escolas)</span></div>' +
+          '<div class="text-right"><strong>' + o.previstos.toLocaleString('pt-BR') + '</strong> <span class="text-slate-500">prev. / ' + o.inventariados.toLocaleString('pt-BR') + ' inv.</span></div>' +
+          '</div>' +
+          '<div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full bg-blue-600" style="width:' + pct + '%"></div></div>' +
+          '</div>';
+      });
+      equipMunEl.innerHTML = htmlEq;
+    }
+
+    renderizarTabelaEscolas();
+  }
+
+  // 5) Tabela de escolas para editar datas e equipamentos
+  function renderizarTabelaEscolas() {
+    var tbody = document.getElementById('dashTbodyEscolas');
+    if (!tbody) return;
+    var filtro = (document.getElementById('dashBuscaEscola') ? document.getElementById('dashBuscaEscola').value : '').toLowerCase().trim();
+    var munFiltro = (document.getElementById('dashFiltroMun') ? document.getElementById('dashFiltroMun').value : '');
+    var esc = getEscolas().filter(function(e) {
+      if (!e) return false;
+      if (munFiltro && e.municipio !== munFiltro) return false;
+      if (filtro && (e.nome || '').toLowerCase().indexOf(filtro) === -1 && (e.municipio || '').toLowerCase().indexOf(filtro) === -1) return false;
+      return true;
+    }).sort(function(a, b) {
+      if ((a.municipio || '') !== (b.municipio || '')) return (a.municipio || '').localeCompare(b.municipio || '');
+      return (a.nome || '').localeCompare(b.nome || '');
+    });
+
+    var html = '';
+    esc.forEach(function(e) {
+      var concluida = e.status === 'Concluída';
+      html += '<tr class="border-t border-slate-100 text-xs">' +
+        '<td class="py-2 px-2 font-semibold text-slate-900 max-w-[260px] truncate" title="' + (e.nome || '') + '">' + (e.nome || '') + '</td>' +
+        '<td class="py-2 px-2 text-slate-600">' + (e.municipio || '') + '</td>' +
+        '<td class="py-2 px-2"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ' + (concluida ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800') + '">' + (e.status || 'Pendente') + '</span></td>' +
+        '<td class="py-2 px-2"><input type="date" value="' + (e.dataInicio || '') + '" onchange="sigrSetDataEscola(\'' + String(e.id).replace(/'/g, "\\'") + '\', \'dataInicio\', this.value)" class="border border-slate-300 rounded-lg px-1.5 py-1 text-[11px]"></td>' +
+        '<td class="py-2 px-2"><input type="date" value="' + (e.dataConclusao || '') + '" onchange="sigrSetDataEscola(\'' + String(e.id).replace(/'/g, "\\'") + '\', \'dataConclusao\', this.value)" class="border border-slate-300 rounded-lg px-1.5 py-1 text-[11px]"></td>' +
+        '<td class="py-2 px-2"><input type="number" min="0" value="' + (Number(e.equipPrevistos) || 0) + '" onchange="sigrSetDataEscola(\'' + String(e.id).replace(/'/g, "\\'") + '\', \'equipPrevistos\', this.value)" class="w-16 border border-slate-300 rounded-lg px-1.5 py-1 text-[11px] text-right"></td>' +
+        '<td class="py-2 px-2"><input type="number" min="0" value="' + (Number(e.equipInventariados) || 0) + '" onchange="sigrSetDataEscola(\'' + String(e.id).replace(/'/g, "\\'") + '\', \'equipInventariados\', this.value)" class="w-16 border border-slate-300 rounded-lg px-1.5 py-1 text-[11px] text-right"></td>' +
+        '</tr>';
+    });
+    tbody.innerHTML = html || '<tr><td colspan="7" class="text-center py-6 text-slate-500 text-xs">Nenhuma escola encontrada.</td></tr>';
+  }
+
+  window.sigrSetDataEscola = function(id, campo, valor) {
+    var esc = getEscolas().find(function(e) { return String(e.id) === String(id); });
+    if (!esc) return;
+    if (campo === 'equipPrevistos' || campo === 'equipInventariados') {
+      esc[campo] = Math.max(0, parseInt(valor, 10) || 0);
+    } else {
+      esc[campo] = valor || '';
+      if (campo === 'dataConclusao' && valor && esc.status !== 'Concluída') {
+        esc.status = 'Concluída';
+      }
+    }
+    if (typeof salvarEstadoLocal === 'function') salvarEstadoLocal();
+    if (typeof atualizarTudo === 'function') atualizarTudo();
+    renderizarPainel();
+  };
+
+  window.sigrSalvarEquipMun = function() {
+    var salvos = getEquipMunSalvos();
+    getMunicipios().forEach(function(m) {
+      var pEl = document.getElementById('eqPrev_' + m);
+      var iEl = document.getElementById('eqInv_' + m);
+      if (pEl && iEl) {
+        salvos[m] = { previstos: parseInt(pEl.value, 10) || 0, inventariados: parseInt(iEl.value, 10) || 0 };
+      }
+    });
+    salvarEquipMun(salvos);
+    if (typeof mostrarToast === 'function') mostrarToast('Totais de equipamentos por município salvos!', 'success');
+    renderizarPainel();
+  };
+
+  window.sigrImportarEquipamentosCSV = function() {
+    var ta = document.getElementById('dashCsvEquip');
+    if (!ta || !ta.value.trim()) {
+      if (typeof mostrarToast === 'function') mostrarToast('Cole os dados no campo antes de importar.', 'error');
+      return;
+    }
+    var linhas = ta.value.split(/\r?\n/).map(function(l) { return l.trim(); }).filter(Boolean);
+    var atualizados = 0;
+    linhas.forEach(function(linha, idx) {
+      var cols = linha.split(';').map(function(c) { return c.trim(); });
+      if (idx === 0 && /escola|nome/i.test(cols[0])) return;
+      if (cols.length < 2) return;
+      var nome = cols[0].toLowerCase();
+      var esc = getEscolas().find(function(e) { return (e.nome || '').toLowerCase() === nome; });
+      if (esc) {
+        if (cols[1] !== undefined && cols[1] !== '') esc.dataInicio = cols[1];
+        if (cols[2] !== undefined && cols[2] !== '') esc.dataConclusao = cols[2];
+        if (cols[3] !== undefined && cols[3] !== '') esc.equipPrevistos = parseInt(cols[3], 10) || 0;
+        if (cols[4] !== undefined && cols[4] !== '') esc.equipInventariados = parseInt(cols[4], 10) || 0;
+        atualizados++;
+      }
+    });
+    if (typeof salvarEstadoLocal === 'function') salvarEstadoLocal();
+    if (typeof atualizarTudo === 'function') atualizarTudo();
+    renderizarPainel();
+    if (typeof mostrarToast === 'function') mostrarToast(atualizados + ' escolas atualizadas via CSV!', 'success');
+  };
+
+  // 6) Construção do Modal do Painel
+  function criarModalPainel() {
+    if (document.getElementById('sigrDashboardModal')) return;
+    var esc = getEscolas();
+    var mun = getMunicipios();
+    var salvos = getEquipMunSalvos();
+
+    var munOptions = '<option value="">Todos os municípios</option>' + mun.map(function(m) { return '<option value="' + m + '">' + m + '</option>'; }).join('');
+    var eqRows = mun.map(function(m) {
+      var o = salvos[m] || { previstos: 0, inventariados: 0 };
+      return '<div class="flex items-center gap-3">' +
+        '<span class="w-32 font-semibold text-xs text-slate-800">' + m + '</span>' +
+        '<input id="eqPrev_' + m + '" type="number" min="0" value="' + (o.previstos || 0) + '" class="w-28 border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-right" placeholder="Previstos">' +
+        '<input id="eqInv_' + m + '" type="number" min="0" value="' + (o.inventariados || 0) + '" class="w-28 border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-right" placeholder="Inventariados">' +
+        '</div>';
+    }).join('');
+
+    var div = document.createElement('div');
+    div.id = 'sigrDashboardModal';
+    div.className = 'fixed inset-0 z-[80] bg-slate-900/70 backdrop-blur-md hidden items-center justify-center p-4';
+    div.innerHTML = `
+      <div class="bg-slate-50 w-full max-w-[1450px] max-h-[94vh] rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-slate-200 text-slate-800">
+        <div class="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between gap-4 shrink-0">
+          <div>
+            <div class="text-[10px] font-extrabold uppercase tracking-wider text-blue-600">Painel Operacional</div>
+            <h2 class="text-xl font-extrabold text-slate-900 tracking-tight">Inventários escolares, em um só lugar</h2>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="sigrDashTab('geral')" id="tabDashGeral" class="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 text-white cursor-pointer">Visão Geral</button>
+            <button onclick="sigrDashTab('escolas')" id="tabDashEscolas" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer">Escolas, Datas e Equipamentos</button>
+            <button onclick="fecharPainelOperacional()" class="w-9 h-9 rounded-xl bg-slate-100 hover:bg-red-50 text-slate-600 hover:text-red-600 flex items-center justify-center cursor-pointer text-lg font-bold">✕</button>
+          </div>
+        </div>
+
+        <div class="overflow-y-auto p-5 space-y-5 flex-1" id="dashCorpo">
+          <!-- ABA GERAL -->
+          <div id="dashAbaGeral" class="space-y-5">
+            <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="text-sm font-extrabold text-slate-900">Andamento por período</h3>
+                  <p class="text-xs text-slate-500">Consulte as conclusões entre duas datas ou a partir de uma data específica.</p>
+                </div>
+                <span class="text-xs text-slate-500 font-semibold">Base atual: <span id="dashBaseAtual">${esc.length}</span> escolas</span>
+              </div>
+              <div class="flex flex-wrap items-end gap-3">
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-700 mb-1">Data inicial</label>
+                  <input id="dashDataInicio" type="date" onchange="renderizarPainel()" class="border border-slate-300 rounded-xl px-3 py-2 text-xs">
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-700 mb-1">Data final</label>
+                  <input id="dashDataFim" type="date" onchange="renderizarPainel()" class="border border-slate-300 rounded-xl px-3 py-2 text-xs">
+                </div>
+                <button onclick="aplicarAtalhoPeriodo('todo')" class="px-3 py-2 rounded-xl text-xs font-bold border border-blue-500 text-blue-700 hover:bg-blue-50 cursor-pointer">Todo o período</button>
+                <button onclick="aplicarAtalhoPeriodo('mes')" class="px-3 py-2 rounded-xl text-xs font-bold border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Este mês</button>
+                <button onclick="aplicarAtalhoPeriodo('7d')" class="px-3 py-2 rounded-xl text-xs font-bold border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Últimos 7 dias</button>
+              </div>
+              <p class="text-[11px] text-slate-500">Filtro pela data de conclusão, incluindo o primeiro e o último dia. Data inicial vazia: desde o início. Data final vazia: até hoje.</p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+              <div class="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4">
+                <div class="text-[11px] font-bold text-slate-600 uppercase">Concluídas no período</div>
+                <div id="dashConcluidasPeriodo" class="text-3xl font-extrabold text-emerald-800 my-1">0</div>
+                <div id="dashPctConcluidasPeriodo" class="text-[11px] text-slate-600">—</div>
+              </div>
+              <div class="bg-white border border-slate-200 rounded-2xl p-4">
+                <div class="text-[11px] font-bold text-slate-600 uppercase">Avanço sobre as pendentes</div>
+                <div id="dashAvancoPct" class="text-3xl font-extrabold text-slate-900 my-1">0%</div>
+                <div id="dashAvancoSub" class="text-[11px] text-slate-600">—</div>
+              </div>
+              <div class="bg-white border border-slate-200 rounded-2xl p-4">
+                <div class="text-[11px] font-bold text-slate-600 uppercase">Concluídas até a data final</div>
+                <div id="dashConcluidasAteFim" class="text-3xl font-extrabold text-slate-900 my-1">0</div>
+                <div id="dashConcluidasAteFimSub" class="text-[11px] text-slate-600">—</div>
+              </div>
+              <div class="bg-white border border-slate-200 rounded-2xl p-4">
+                <div class="text-[11px] font-bold text-slate-600 uppercase">Pendentes na data final</div>
+                <div id="dashPendentesNaFinal" class="text-3xl font-extrabold text-amber-700 my-1">0</div>
+                <div id="dashPendentesNaFinalSub" class="text-[11px] text-slate-600">—</div>
+              </div>
+            </div>
+
+            <div class="bg-white rounded-2xl p-4 border border-slate-200 space-y-2">
+              <div class="text-xs font-bold text-slate-700">Distribuição das escolas</div>
+              <div id="dashBarraDistribuicao" class="w-full h-3 rounded-full bg-slate-100 overflow-hidden flex"></div>
+              <div class="flex flex-wrap gap-4 text-[11px] text-slate-600 pt-1">
+                <span><strong class="inline-block w-2 h-2 rounded-full bg-blue-600 mr-1"></strong>Concluídas antes do período</span>
+                <span><strong class="inline-block w-2 h-2 rounded-full bg-emerald-600 mr-1"></strong>Concluídas no período</span>
+                <span><strong class="inline-block w-2 h-2 rounded-full bg-amber-500 mr-1"></strong>Pendentes na data final</span>
+              </div>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+              <div class="p-4 pb-2">
+                <h3 class="text-sm font-extrabold text-slate-900">Municípios no período selecionado</h3>
+                <p class="text-xs text-slate-500">Concluídas e pendentes acumuladas até a data final. A coluna do período mostra apenas as novas conclusões no intervalo.</p>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-xs text-left">
+                  <thead class="bg-slate-50 text-slate-600 uppercase text-[10px]">
+                    <tr>
+                      <th class="py-2.5 px-3">Município</th>
+                      <th class="py-2.5 px-3 text-center">Total</th>
+                      <th class="py-2.5 px-3 text-center">Concluídas no período</th>
+                      <th class="py-2.5 px-3 text-center">Concluídas até a data final</th>
+                      <th class="py-2.5 px-3 text-center">Pendentes na data final</th>
+                      <th class="py-2.5 px-3 text-right">% de conclusão</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dashTbodyMunicipios"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="space-y-3 pt-2">
+              <div>
+                <h3 class="text-base font-extrabold text-slate-900">Situação atual de toda a rede</h3>
+                <p class="text-xs text-slate-500">Indicadores gerais, sem o filtro de período.</p>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                <div class="bg-slate-900 text-white rounded-2xl p-4">
+                  <div class="text-[10px] font-bold uppercase text-slate-300">Escolas mapeadas</div>
+                  <div id="dashEscolasMapeadas" class="text-3xl font-extrabold my-1">0</div>
+                  <div id="dashEscolasMapeadasSub" class="text-[11px] text-slate-300">—</div>
+                </div>
+                <div class="bg-white border border-slate-200 rounded-2xl p-4">
+                  <div class="text-[10px] font-bold uppercase text-slate-500">Equipamentos previstos</div>
+                  <div id="dashEquipPrevistos" class="text-3xl font-extrabold text-slate-900 my-1">0</div>
+                  <div class="text-[11px] text-slate-500">Base total do inventário</div>
+                </div>
+                <div class="bg-white border border-slate-200 rounded-2xl p-4">
+                  <div class="text-[10px] font-bold uppercase text-slate-500">Visitas concluídas</div>
+                  <div id="dashVisitasConcluidas" class="text-3xl font-extrabold text-slate-900 my-1">0</div>
+                  <div class="text-[11px] text-slate-500">0 em andamento</div>
+                </div>
+                <div class="bg-white border border-slate-200 rounded-2xl p-4">
+                  <div class="text-[10px] font-bold uppercase text-slate-500">Escolas com pendências</div>
+                  <div id="dashPendencias" class="text-3xl font-extrabold text-amber-700 my-1">0</div>
+                  <div class="text-[11px] text-slate-500">Apenas pendências do inventário</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div class="bg-white border border-slate-200 rounded-2xl p-4 space-y-4">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <div class="text-[10px] font-bold uppercase text-blue-600">Andamento</div>
+                    <h4 class="text-sm font-extrabold text-slate-900">Progresso geral</h4>
+                  </div>
+                  <span id="dashBadgeStatus" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">Pendente</span>
+                </div>
+                <div class="flex items-center gap-5">
+                  <div id="dashAnelProgresso" class="w-24 h-24 rounded-full flex items-center justify-center shrink-0"></div>
+                  <div class="flex-1 space-y-2 text-xs">
+                    <div class="flex justify-between border-b border-slate-100 pb-1.5"><span class="text-slate-500">Inventariados</span><strong id="dashProgInventariados">0</strong></div>
+                    <div class="flex justify-between border-b border-slate-100 pb-1.5"><span class="text-slate-500">Restantes</span><strong id="dashProgRestantes">0</strong></div>
+                    <div class="flex justify-between"><span class="text-slate-500">Previsão final</span><strong class="text-amber-700">31 de jan.</strong></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+                <div>
+                  <div class="text-[10px] font-bold uppercase text-blue-600">Cobertura</div>
+                  <h4 class="text-sm font-extrabold text-slate-900">Equipamentos por município</h4>
+                </div>
+                <div id="dashEquipPorMun" class="space-y-3"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ABA ESCOLAS / DATAS / EQUIPAMENTOS -->
+          <div id="dashAbaEscolas" class="space-y-5 hidden">
+            <div class="bg-white rounded-2xl p-4 border border-slate-200 space-y-3">
+              <h3 class="text-sm font-extrabold text-slate-900">Totais de equipamentos por município (usado quando não há valor por escola)</h3>
+              <div class="space-y-2">${eqRows}</div>
+              <button onclick="sigrSalvarEquipMun()" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer">Salvar totais por município</button>
+            </div>
+
+            <div class="bg-white rounded-2xl p-4 border border-slate-200 space-y-2">
+              <h3 class="text-sm font-extrabold text-slate-900">Importação em lote (CSV/planilha)</h3>
+              <p class="text-[11px] text-slate-500">Cole linhas no formato: <code>Nome da Escola; data_inicio (AAAA-MM-DD); data_conclusao (AAAA-MM-DD); previstos; inventariados</code>. Pode deixar campos em branco.</p>
+              <textarea id="dashCsvEquip" rows="4" class="w-full border border-slate-300 rounded-xl p-2.5 text-xs font-mono" placeholder="EE Zoraide Proença Kaysel Profª;2026-01-10;2026-01-15;120;115"></textarea>
+              <button onclick="sigrImportarEquipamentosCSV()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer">Aplicar importação</button>
+            </div>
+
+            <div class="bg-white rounded-2xl p-4 border border-slate-200 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="text-sm font-extrabold text-slate-900">Datas e equipamentos por escola</h3>
+                <div class="flex items-center gap-2">
+                  <input id="dashBuscaEscola" type="search" oninput="renderizarTabelaEscolas()" placeholder="Buscar escola..." class="border border-slate-300 rounded-xl px-3 py-1.5 text-xs w-56">
+                  <select id="dashFiltroMun" onchange="renderizarTabelaEscolas()" class="border border-slate-300 rounded-xl px-2 py-1.5 text-xs">${munOptions}</select>
+                </div>
+              </div>
+              <div class="overflow-x-auto max-h-[420px] overflow-y-auto border border-slate-200 rounded-xl">
+                <table class="w-full text-left text-xs">
+                  <thead class="bg-slate-100 text-slate-700 sticky top-0 text-[10px] uppercase">
+                    <tr>
+                      <th class="py-2 px-2">Escola</th>
+                      <th class="py-2 px-2">Município</th>
+                      <th class="py-2 px-2">Status</th>
+                      <th class="py-2 px-2">Início</th>
+                      <th class="py-2 px-2">Conclusão</th>
+                      <th class="py-2 px-2 text-right">Prev.</th>
+                      <th class="py-2 px-2 text-right">Inv.</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dashTbodyEscolas"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(div);
+  }
+
+  window.abrirPainelOperacional = function() {
+    if (!isGestor() || !estaLogado()) {
+      if (typeof mostrarToast === 'function') mostrarToast('Acesso restrito ao gestor.', 'error');
+      return;
+    }
+    normalizarDadosEscolas();
+    criarModalPainel();
+    var modal = document.getElementById('sigrDashboardModal');
+    if (modal) {
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+    renderizarPainel();
+  };
+
+  window.fecharPainelOperacional = function() {
+    var modal = document.getElementById('sigrDashboardModal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+  };
+
+  window.sigrDashTab = function(tab) {
+    var g = document.getElementById('dashAbaGeral');
+    var e = document.getElementById('dashAbaEscolas');
+    var bg = document.getElementById('tabDashGeral');
+    var be = document.getElementById('tabDashEscolas');
+    if (!g || !e) return;
+    if (tab === 'escolas') {
+      g.classList.add('hidden');
+      e.classList.remove('hidden');
+      be.className = 'px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 text-white cursor-pointer';
+      bg.className = 'px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer';
+      renderizarTabelaEscolas();
+    } else {
+      g.classList.remove('hidden');
+      e.classList.add('hidden');
+      bg.className = 'px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 text-white cursor-pointer';
+      be.className = 'px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer';
+      renderizarPainel();
+    }
+  };
+
+  window.renderizarPainel = renderizarPainel;
+
+  // 7) Injetar botão "Painel" no cabeçalho (só no modo gestor)
+  function injetarBotaoCabecalho() {
+    var gestor = (typeof isGestor === 'function') ? isGestor() : false;
+    var logado = estaLogado();
+    var btn = document.getElementById('btnAbrirPainelOperacional');
+
+    if (!gestor || !logado) {
+      if (btn) btn.style.display = 'none';
+      return;
+    }
+
+    if (btn) {
+      btn.style.display = '';
+      return;
+    }
+
+    // Procura o botão "Sair do Modo Gestor" ou "Bloquear Tela" para inserir ao lado
+    var botoes = document.querySelectorAll('button');
+    var ref = null;
+    for (var i = 0; i < botoes.length; i++) {
+      var txt = (botoes[i].textContent || '').trim();
+      if (txt.indexOf('Sair do Modo Gestor') !== -1 || txt.indexOf('Bloquear Tela') !== -1) {
+        ref = botoes[i];
+        break;
+      }
+    }
+
+    if (ref && ref.parentElement) {
+      var novo = document.createElement('button');
+      novo.id = 'btnAbrirPainelOperacional';
+      novo.innerHTML = '<i class="fa-solid fa-chart-pie"></i> Painel';
+      novo.className = 'px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5 shadow-sm';
+      novo.onclick = function() { window.abrirPainelOperacional(); };
+      ref.parentElement.insertBefore(novo, ref);
+    } else {
+      // Fallback: botão flutuante no canto inferior esquerdo
+      var fl = document.createElement('button');
+      fl.id = 'btnAbrirPainelOperacional';
+      fl.innerHTML = '<i class="fa-solid fa-chart-pie"></i> Painel';
+      fl.className = 'fixed bottom-5 left-5 z-[60] px-4 py-3 rounded-2xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-2xl cursor-pointer flex items-center gap-2 transition';
+      fl.onclick = function() { window.abrirPainelOperacional(); };
+      document.body.appendChild(fl);
+    }
+  }
+
+  function rodarPatches() {
+    normalizarDadosEscolas();
+    patchAlternarConcluir();
+    injetarBotaoCabecalho();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', rodarPatches);
+  } else {
+    rodarPatches();
+  }
+
+  setInterval(function() {
+    injetarBotaoCabecalho();
+  }, 1000);
+
+  setTimeout(rodarPatches, 500);
+  setTimeout(rodarPatches, 1500);
+})();
+</script>
 </body></html>
