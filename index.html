@@ -7416,4 +7416,71 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
   setTimeout(rodarPatches, 1500);
 })();
 </script>
+<!-- ========================================================= -->
+<!-- CORREÇÃO: aspas nos IDs ESC-xxx dentro dos botões         -->
+<!-- ========================================================= -->
+<script>
+(function() {
+  if (window.__sigrFixOnclickQuotes) return;
+  window.__sigrFixOnclickQuotes = true;
+
+  function corrigirHandlersInline() {
+    var els = document.querySelectorAll('[onclick], [onchange], [oninput]');
+    els.forEach(function(el) {
+      ['onclick', 'onchange', 'oninput'].forEach(function(attr) {
+        var val = el.getAttribute(attr);
+        if (!val || val.indexOf('ESC-') === -1) return;
+        var novo = val.replace(/([\(\,]\s*)(ESC-\d+)(\s*[\),])/g, "$1'$2'$3");
+        if (novo !== val) {
+          el.setAttribute(attr, novo);
+        }
+      });
+    });
+  }
+
+  window.corrigirHandlersInline = corrigirHandlersInline;
+
+  function wrapRender(nome) {
+    if (typeof window[nome] === 'function' && !window[nome]._sigrQuoteWrap) {
+      var orig = window[nome];
+      window[nome] = function() {
+        var res = orig.apply(this, arguments);
+        corrigirHandlersInline();
+        return res;
+      };
+      window[nome]._sigrQuoteWrap = true;
+    }
+  }
+
+  function aplicarWrap() {
+    wrapRender('renderizarConteudoSidebar');
+    wrapRender('renderizarAppCampo');
+    wrapRender('atualizarTudo');
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function() {
+      aplicarWrap();
+      corrigirHandlersInline();
+    });
+  } else {
+    aplicarWrap();
+    corrigirHandlersInline();
+  }
+
+  if (typeof MutationObserver !== 'undefined') {
+    var t = null;
+    var obs = new MutationObserver(function() {
+      if (t) clearTimeout(t);
+      t = setTimeout(corrigirHandlersInline, 50);
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
+  }
+
+  setInterval(function() {
+    aplicarWrap();
+    corrigirHandlersInline();
+  }, 500);
+})();
+</script>
 </body></html>
